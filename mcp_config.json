@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "server": {
+      "command": "python3",
+      "args": [
+        "${PLUGIN_ROOT}/bin/context_meter_server.py",
+        "--data-dir",
+        "${PLUGIN_DATA}"
+      ]
+    }
+  }
+}
