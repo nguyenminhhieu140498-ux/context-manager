@@ -25,9 +25,74 @@ interface RecentConv {
   updated_at: number;
 }
 
+interface TodayAlert {
+  level: 'ok' | 'warning' | 'exceeded';
+  usage_pct: number;
+  used: number;
+  allocation: number;
+  remaining: number;
+  rollover_delta: number;
+}
+
+interface WeeklySummary {
+  today_alert: TodayAlert;
+  week_pct: number;
+  week_used: number;
+  weekly_limit: number;
+  metric_mode: 'effective' | 'total' | 'requests';
+  reset_day: number;
+}
+
+interface DayBucket {
+  date: string;
+  weekday: number;
+  label: string;
+  is_today: boolean;
+  is_past: boolean;
+  is_future: boolean;
+  used: number;
+  base_allocation: number;
+  effective_allocation: number;
+  usage_pct: number;
+  status: 'ok' | 'warning' | 'exceeded';
+  input_tokens: number;
+  cache_read_tokens: number;
+  output_tokens: number;
+  api_calls: number;
+}
+
+interface WeeklyConfig {
+  reset_day: number;
+  allocation_mode: 'even' | 'workdays';
+  rollover_enabled: boolean;
+  metric_mode: 'effective' | 'total' | 'requests';
+  weekly_limit_tokens: number;
+  weekly_limit_requests: number;
+  warn_threshold_pct: number;
+  critical_threshold_pct: number;
+}
+
+interface WeeklyPayload {
+  cycle_start: string;
+  cycle_end: string;
+  today: string;
+  days_left_including_today: number;
+  metric_mode: 'effective' | 'total' | 'requests';
+  weekly_limit: number;
+  week_used: number;
+  week_remaining: number;
+  week_pct: number;
+  today_alert: TodayAlert;
+  days: DayBucket[];
+  config: WeeklyConfig;
+}
+
 interface ContextPayload {
   found: boolean;
   error?: string;
+  initial_tab?: 'context' | 'weekly';
+  weekly?: WeeklyPayload;
+  weekly_summary?: WeeklySummary;
   requested_conversation_id?: string;
   conversation_id?: string;
   title?: string;
@@ -56,13 +121,14 @@ interface ContextPayload {
   recent_conversations?: RecentConv[];
 }
 
-const app = new App({ name: 'Context Meter', version: '1.0.0' }, {});
+const app = new App({ name: 'Context Meter', version: '1.1.0' }, {});
 
+let activeTab: 'context' | 'weekly' = 'context';
 let currentData: ContextPayload | null = null;
+let weeklyData: WeeklyPayload | null = null;
 let selectedConvId = 'auto';
 let isLive = true;
 let inFlight = false;
-let pollTimer: number | null = null;
 let copyFeedback = false;
 
 function formatNum(n: number | undefined | null): string {
@@ -86,7 +152,7 @@ function escapeHtml(text: string): string {
 }
 
 function getStatusColor(status?: string): string {
-  if (status === 'critical') return 'var(--accent-critical)';
+  if (status === 'critical' || status === 'exceeded') return 'var(--accent-critical)';
   if (status === 'warning') return 'var(--accent-warning)';
   return 'var(--accent-healthy)';
 }
@@ -138,18 +204,30 @@ function buildSparkline(history: HistoryPoint[], limit: number): string {
   `;
 }
 
-function render(): void {
-  const root = document.getElementById('root');
-  if (!root) return;
+function renderMiniBanner(): string {
+  const alert = weeklyData?.today_alert || currentData?.weekly_summary?.today_alert;
+  if (!alert || alert.level === 'ok') return '';
 
+  const isExceeded = alert.level === 'exceeded';
+  const msg = isExceeded
+    ? `🚨 Đã vượt mức phân bổ ngày (${alert.usage_pct.toFixed(1)}%)! Nên tiết kiệm quota hôm nay.`
+    : `⚠️ Quota hôm nay đã đạt ${alert.usage_pct.toFixed(1)}% mức phân bổ ngày.`;
+
+  const btn =
+    activeTab === 'context'
+      ? `<button id="btn-goto-weekly" class="btn">Xem Weekly</button>`
+      : '';
+
+  return `<div class="mini-banner ${alert.level}"><span>${msg}</span>${btn}</div>`;
+}
+
+function renderContextTab(): string {
   if (!currentData) {
-    root.innerHTML = `<div class="empty-state">Đang đọc dữ liệu context window...</div>`;
-    return;
+    return `<div class="card empty-state">Đang đọc dữ liệu context window...</div>`;
   }
 
   const data = currentData;
   const recent = data.recent_conversations || [];
-
   const convOptions = [
     `<option value="auto" ${selectedConvId === 'auto' ? 'selected' : ''}>Auto (Hội thoại mới nhất)</option>`,
     ...recent.map((c) => {
@@ -158,31 +236,14 @@ function render(): void {
     }),
   ].join('');
 
-  const headerHtml = `
-    <div class="header">
-      <div class="brand">
-        <span>Context Meter</span>
-        <button id="toggle-live" class="live-pill ${isLive ? 'active' : 'paused'}" title="Bật/Tắt tự động cập nhật">
-          <span class="live-dot"></span>
-          <span>${isLive ? 'LIVE' : 'PAUSED'}</span>
-        </button>
-      </div>
-      <div class="controls">
-        <button id="btn-refresh" class="btn">Làm mới</button>
-      </div>
-    </div>
+  const selectHtml = `
     <div class="select-row">
-      <select id="conv-select" aria-label="Chọn hội thoại">${convOptions}</select>
+      <select id="conv-select" class="full-width" aria-label="Chọn hội thoại">${convOptions}</select>
     </div>
   `;
 
   if (!data.found) {
-    root.innerHTML = `
-      ${headerHtml}
-      <div class="card empty-state">${escapeHtml(data.error || 'Không tìm thấy transcript hội thoại.')}</div>
-    `;
-    bindEvents();
-    return;
+    return `${selectHtml}<div class="card empty-state">${escapeHtml(data.error || 'Không tìm thấy transcript hội thoại.')}</div>`;
   }
 
   const remPct = data.remaining_pct ?? 100;
@@ -220,8 +281,8 @@ function render(): void {
     .map(([val, label]) => `<option value="${val}" ${limitVal === val ? 'selected' : ''}>${label}</option>`)
     .join('');
 
-  root.innerHTML = `
-    ${headerHtml}
+  return `
+    ${selectHtml}
 
     <div class="card hero">
       <div class="gauge-wrap">
@@ -311,32 +372,256 @@ function render(): void {
       <span style="font-size:11px;color:var(--text-tertiary);">Nguồn: ${escapeHtml(data.limit_source || 'auto')}</span>
     </div>
   `;
+}
+
+function renderWeeklyTab(): string {
+  if (!weeklyData) {
+    return `<div class="card empty-state">Đang tổng hợp usage tuần...</div>`;
+  }
+
+  const w = weeklyData;
+  const ta = w.today_alert;
+  const cfg = w.config;
+  const isReq = w.metric_mode === 'requests';
+  const fmtVal = (v: number) => (isReq ? formatNum(v) : formatCompact(v));
+  const unitLabel = isReq ? 'requests' : 'tokens';
+
+  const todayColor = getStatusColor(ta.level);
+  const todayBarPct = Math.min(100, ta.usage_pct);
+  const rolloverSign = ta.rollover_delta >= 0 ? '+' : '';
+  const rolloverBadge =
+    ta.rollover_delta !== 0
+      ? `<span class="badge">${rolloverSign}${fmtVal(ta.rollover_delta)} rollover</span>`
+      : '';
+
+  const todayStatusText =
+    ta.level === 'exceeded'
+      ? 'Đã vượt hạn mức phân bổ hôm nay!'
+      : ta.level === 'warning'
+        ? 'Sắp chạm ngưỡng phân bổ hôm nay.'
+        : 'Đang dùng trong mức phân bổ an toàn.';
+
+  const maxDayVal = Math.max(
+    1,
+    ...w.days.map((d) => Math.max(d.used, d.effective_allocation)),
+  );
+
+  const barsHtml = w.days
+    .map((d) => {
+      const barColor = getStatusColor(d.status);
+      const heightPct = Math.max(4, Math.min(100, (d.used / maxDayVal) * 100));
+      return `
+        <div class="day-col ${d.is_today ? 'today' : ''}" title="${d.date}: ${fmtVal(d.used)} / ${fmtVal(d.effective_allocation)} (${d.usage_pct}%)">
+          <div class="day-pct">${d.usage_pct.toFixed(0)}%</div>
+          <div class="day-bar-wrap">
+            <div class="day-bar-fill" style="height:${heightPct.toFixed(1)}%;background:${barColor}"></div>
+          </div>
+          <div class="day-label">${d.label}${d.is_today ? '•' : ''}</div>
+        </div>
+      `;
+    })
+    .join('');
+
+  const limitChoices = isReq
+    ? [
+        [500, '500 req/tuần'],
+        [1000, '1,000 req/tuần'],
+        [2000, '2,000 req/tuần'],
+        [5000, '5,000 req/tuần'],
+      ]
+    : [
+        [10_000_000, '10M tok/tuần'],
+        [20_000_000, '20M tok/tuần'],
+        [50_000_000, '50M tok/tuần'],
+        [100_000_000, '100M tok/tuần'],
+      ];
+
+  const currentLimit = isReq ? cfg.weekly_limit_requests : cfg.weekly_limit_tokens;
+  const hasPreset = limitChoices.some(([val]) => val === currentLimit);
+  const limitOptions = [
+    ...limitChoices.map(
+      ([val, label]) => `<option value="${val}" ${currentLimit === val ? 'selected' : ''}>${label}</option>`,
+    ),
+    ...(hasPreset ? [] : [`<option value="${currentLimit}" selected>Custom (${fmtVal(currentLimit)})</option>`]),
+  ].join('');
+
+  const resetDayOptions = [
+    [0, 'Thứ 2'],
+    [1, 'Thứ 3'],
+    [2, 'Thứ 4'],
+    [3, 'Thứ 5'],
+    [4, 'Thứ 6'],
+    [5, 'Thứ 7'],
+    [6, 'Chủ Nhật'],
+  ]
+    .map(([val, label]) => `<option value="${val}" ${cfg.reset_day === val ? 'selected' : ''}>${label}</option>`)
+    .join('');
+
+  return `
+    <div class="card">
+      <div class="section-header">
+        <span>Hôm nay (${w.today})</span>
+        <span style="color:${todayColor}">${ta.usage_pct.toFixed(1)}% phân bổ ngày</span>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px;">
+        <span style="font-size:18px;font-weight:700;color:${todayColor}">${fmtVal(ta.used)} / ${fmtVal(ta.allocation)} ${unitLabel}</span>
+        <span style="font-size:11px;color:var(--text-secondary);">Còn ${fmtVal(ta.remaining)}</span>
+      </div>
+      <div class="progress-track" style="margin-bottom:8px;">
+        <div class="progress-fill" style="width:${todayBarPct.toFixed(1)}%;background:${todayColor}"></div>
+      </div>
+      <div class="badges">
+        <span class="badge">${todayStatusText}</span>
+        ${rolloverBadge}
+      </div>
+    </div>
+
+    <div class="grid">
+      <div class="metric">
+        <div class="metric-label">Tổng tuần (${w.cycle_start.slice(5)} → ${w.cycle_end.slice(5)})</div>
+        <div class="metric-value">${fmtVal(w.week_used)} / ${fmtVal(w.weekly_limit)}</div>
+        <div class="metric-sub">${w.week_pct.toFixed(1)}% đã dùng</div>
+      </div>
+      <div class="metric">
+        <div class="metric-label">Ngân sách tuần còn lại</div>
+        <div class="metric-value">${fmtVal(w.week_remaining)}</div>
+        <div class="metric-sub">Còn ${w.days_left_including_today} ngày (gồm hôm nay)</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="section-header">
+        <span>Phân bổ & tiêu thụ 7 ngày</span>
+        <span>${cfg.allocation_mode === 'workdays' ? 'T2–T6 nặng hơn' : 'Đều 7 ngày'}</span>
+      </div>
+      <div class="bars-grid">
+        ${barsHtml}
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="section-header">
+        <span>Hiệu chỉnh & Cấu hình tuần</span>
+        <span>Ngưỡng: ${cfg.warn_threshold_pct}% / ${cfg.critical_threshold_pct}%</span>
+      </div>
+
+      <div class="form-grid">
+        <div class="form-field">
+          <label for="sync-pct-input">Đồng bộ % quota tuần thực tế (1–100%)</label>
+          <div class="inline-row">
+            <input id="sync-pct-input" type="number" min="1" max="100" step="1" placeholder="VD: 35" />
+            <button id="btn-sync-pct" class="btn">Đồng bộ</button>
+          </div>
+        </div>
+
+        <div class="form-field">
+          <label for="weekly-limit-select">Hạn mức tuần</label>
+          <select id="weekly-limit-select">${limitOptions}</select>
+        </div>
+
+        <div class="form-field">
+          <label for="metric-mode-select">Đơn vị đo</label>
+          <select id="metric-mode-select">
+            <option value="effective" ${cfg.metric_mode === 'effective' ? 'selected' : ''}>Effective Tokens (In+Out+10% Cache)</option>
+            <option value="total" ${cfg.metric_mode === 'total' ? 'selected' : ''}>Total Tokens</option>
+            <option value="requests" ${cfg.metric_mode === 'requests' ? 'selected' : ''}>API Calls (Requests)</option>
+          </select>
+        </div>
+
+        <div class="form-field">
+          <label for="alloc-mode-select">Chế độ phân bổ ngày</label>
+          <select id="alloc-mode-select">
+            <option value="even" ${cfg.allocation_mode === 'even' ? 'selected' : ''}>Đều 7 ngày (1/7)</option>
+            <option value="workdays" ${cfg.allocation_mode === 'workdays' ? 'selected' : ''}>Ngày làm việc (T2–T6 nặng hơn)</option>
+          </select>
+        </div>
+
+        <div class="form-field">
+          <label for="reset-day-select">Ngày reset tuần</label>
+          <select id="reset-day-select">${resetDayOptions}</select>
+        </div>
+      </div>
+
+      <label class="checkbox-row">
+        <input id="rollover-checkbox" type="checkbox" ${cfg.rollover_enabled ? 'checked' : ''} />
+        <span>Cộng dồn phần dư (Rollover) từ các ngày trước sang hôm nay</span>
+      </label>
+    </div>
+  `;
+}
+
+function render(): void {
+  const root = document.getElementById('root');
+  if (!root) return;
+
+  const alertLevel = weeklyData?.today_alert?.level || currentData?.weekly_summary?.today_alert?.level || 'ok';
+  const dotColor = alertLevel !== 'ok' ? getStatusColor(alertLevel) : 'transparent';
+
+  root.innerHTML = `
+    ${renderMiniBanner()}
+    <div class="header">
+      <div class="brand">
+        <span>Context Meter</span>
+        <button id="toggle-live" class="live-pill ${isLive ? 'active' : 'paused'}" title="Bật/Tắt tự động cập nhật">
+          <span class="live-dot"></span>
+          <span>${isLive ? 'LIVE' : 'PAUSED'}</span>
+        </button>
+      </div>
+      <div class="controls">
+        <button id="btn-refresh" class="btn">Làm mới</button>
+      </div>
+    </div>
+
+    <div class="tabs">
+      <button id="tab-context" class="tab-btn ${activeTab === 'context' ? 'active' : ''}">Live Context</button>
+      <button id="tab-weekly" class="tab-btn ${activeTab === 'weekly' ? 'active' : ''}">
+        Weekly Quota
+        ${alertLevel !== 'ok' ? `<span class="tab-dot" style="background:${dotColor}"></span>` : ''}
+      </button>
+    </div>
+
+    ${activeTab === 'context' ? renderContextTab() : renderWeeklyTab()}
+  `;
 
   bindEvents();
 }
 
 function bindEvents(): void {
-  document.getElementById('toggle-live')?.addEventListener('click', () => {
-    isLive = !isLive;
+  document.getElementById('btn-goto-weekly')?.addEventListener('click', () => {
+    activeTab = 'weekly';
     render();
-    if (isLive) {
-      void fetchLive();
-    }
+    if (!weeklyData) void fetchWeekly();
   });
 
-  document.getElementById('btn-refresh')?.addEventListener('click', () => {
+  document.getElementById('tab-context')?.addEventListener('click', () => {
+    activeTab = 'context';
+    render();
     void fetchLive();
   });
 
+  document.getElementById('tab-weekly')?.addEventListener('click', () => {
+    activeTab = 'weekly';
+    render();
+    void fetchWeekly();
+  });
+
+  document.getElementById('toggle-live')?.addEventListener('click', () => {
+    isLive = !isLive;
+    render();
+    if (isLive) void refreshActiveTab();
+  });
+
+  document.getElementById('btn-refresh')?.addEventListener('click', () => {
+    void refreshActiveTab();
+  });
+
   document.getElementById('conv-select')?.addEventListener('change', (e) => {
-    const target = e.target as HTMLSelectElement;
-    selectedConvId = target.value || 'auto';
+    selectedConvId = (e.target as HTMLSelectElement).value || 'auto';
     void fetchLive();
   });
 
   document.getElementById('limit-select')?.addEventListener('change', (e) => {
-    const target = e.target as HTMLSelectElement;
-    const val = target.value;
+    const val = (e.target as HTMLSelectElement).value;
     void updateContextLimit(val === 'auto' ? null : Number(val));
   });
 
@@ -353,6 +638,44 @@ function bindEvents(): void {
       // Clipboard may be restricted in some webviews
     }
   });
+
+  document.getElementById('btn-sync-pct')?.addEventListener('click', () => {
+    const input = document.getElementById('sync-pct-input') as HTMLInputElement | null;
+    const pct = Number(input?.value);
+    if (!Number.isFinite(pct) || pct < 1 || pct > 100) return;
+    void saveWeeklyConfig({ sync_actual_quota_pct: pct });
+  });
+
+  document.getElementById('weekly-limit-select')?.addEventListener('change', (e) => {
+    const val = Number((e.target as HTMLSelectElement).value);
+    if (!Number.isFinite(val) || val <= 0) return;
+    const isReq = weeklyData?.metric_mode === 'requests';
+    void saveWeeklyConfig(isReq ? { weekly_limit_requests: val } : { weekly_limit_tokens: val });
+  });
+
+  document.getElementById('metric-mode-select')?.addEventListener('change', (e) => {
+    void saveWeeklyConfig({ metric_mode: (e.target as HTMLSelectElement).value });
+  });
+
+  document.getElementById('alloc-mode-select')?.addEventListener('change', (e) => {
+    void saveWeeklyConfig({ allocation_mode: (e.target as HTMLSelectElement).value });
+  });
+
+  document.getElementById('reset-day-select')?.addEventListener('change', (e) => {
+    void saveWeeklyConfig({ reset_day: Number((e.target as HTMLSelectElement).value) });
+  });
+
+  document.getElementById('rollover-checkbox')?.addEventListener('change', (e) => {
+    void saveWeeklyConfig({ rollover_enabled: (e.target as HTMLInputElement).checked });
+  });
+}
+
+async function refreshActiveTab(): Promise<void> {
+  if (activeTab === 'weekly') {
+    await fetchWeekly();
+  } else {
+    await fetchLive();
+  }
 }
 
 async function fetchLive(): Promise<void> {
@@ -369,6 +692,25 @@ async function fetchLive(): Promise<void> {
     }
   } catch (err) {
     console.error('Failed to poll live context:', err);
+  } finally {
+    inFlight = false;
+  }
+}
+
+async function fetchWeekly(): Promise<void> {
+  if (inFlight) return;
+  inFlight = true;
+  try {
+    const res = await app.callServerTool({
+      name: 'get_weekly_usage',
+      arguments: {},
+    });
+    if (res?.structuredContent) {
+      weeklyData = res.structuredContent as WeeklyPayload;
+      render();
+    }
+  } catch (err) {
+    console.error('Failed to poll weekly usage:', err);
   } finally {
     inFlight = false;
   }
@@ -394,6 +736,21 @@ async function updateContextLimit(limit: number | null): Promise<void> {
   }
 }
 
+async function saveWeeklyConfig(patch: Record<string, unknown>): Promise<void> {
+  try {
+    const res = await app.callServerTool({
+      name: 'update_weekly_config',
+      arguments: patch,
+    });
+    if (res?.structuredContent) {
+      weeklyData = res.structuredContent as WeeklyPayload;
+      render();
+    }
+  } catch (err) {
+    console.error('Failed to update weekly config:', err);
+  }
+}
+
 // Register handlers BEFORE connect()
 app.ontoolinput = ({ arguments: args }) => {
   if (args && typeof args === 'object' && 'conversation_id' in args && typeof args.conversation_id === 'string') {
@@ -403,7 +760,14 @@ app.ontoolinput = ({ arguments: args }) => {
 
 app.ontoolresult = (result) => {
   if (result?.structuredContent) {
-    currentData = result.structuredContent as ContextPayload;
+    const sc = result.structuredContent as ContextPayload;
+    currentData = sc;
+    if (sc.weekly) {
+      weeklyData = sc.weekly;
+    }
+    if (sc.initial_tab === 'weekly') {
+      activeTab = 'weekly';
+    }
     render();
   }
 };
@@ -423,9 +787,9 @@ async function init(): Promise<void> {
     await fetchLive();
   }
 
-  pollTimer = window.setInterval(() => {
+  window.setInterval(() => {
     if (isLive) {
-      void fetchLive();
+      void refreshActiveTab();
     }
   }, 2500);
 }

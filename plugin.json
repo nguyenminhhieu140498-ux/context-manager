@@ -1,13 +1,13 @@
 {
   "name": "context-meter",
   "displayName": "Context Meter",
-  "version": "1.0.0",
-  "description": "Live context window monitor for Antigravity conversations: track remaining context %, exact token usage, cache hit rate, burn rate, and overflow warnings in the side pane or chat.",
+  "version": "1.1.0",
+  "description": "Live context window & weekly quota monitor for Antigravity: track remaining context %, exact tokens, weekly usage, daily quota allocation, rollover, and overflow warnings.",
   "repository": "https://github.com/nguyenminhhieu140498-ux/context-manager",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Kiểm tra context window còn lại của đoạn hội thoại hiện tại",
-    "Mở Context Meter ở side pane để theo dõi live token",
-    "Xem lịch sử tiêu thụ token và tốc độ tăng ngữ cảnh của phiên này"
+    "Kiểm tra usage tuần và mức phân bổ quota hôm nay",
+    "Mở Context Meter ở side pane để theo dõi live token và cảnh báo quota"
   ]
 }

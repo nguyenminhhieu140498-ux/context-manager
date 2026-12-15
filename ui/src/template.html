@@ -48,6 +48,30 @@
       gap: 10px;
     }
 
+    .mini-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid transparent;
+    }
+
+    .mini-banner.warning {
+      background: var(--bg-warning);
+      color: var(--accent-warning);
+      border-color: var(--accent-warning);
+    }
+
+    .mini-banner.exceeded {
+      background: var(--bg-critical);
+      color: var(--accent-critical);
+      border-color: var(--accent-critical);
+    }
+
     .header {
       display: flex;
       align-items: center;
@@ -98,6 +122,44 @@
       50% { opacity: 0.4; transform: scale(0.82); }
     }
 
+    .tabs {
+      display: flex;
+      gap: 4px;
+      background: var(--bg-secondary);
+      border: 1px solid var(--border-primary);
+      border-radius: 8px;
+      padding: 3px;
+    }
+
+    .tab-btn {
+      flex: 1;
+      padding: 5px 10px;
+      border: none;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 12px;
+      font-weight: 600;
+      font-family: inherit;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+
+    .tab-btn.active {
+      background: var(--bg-tertiary);
+      color: var(--text-primary);
+    }
+
+    .tab-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+
     .controls {
       display: flex;
       align-items: center;
@@ -114,6 +176,7 @@
       font-weight: 500;
       cursor: pointer;
       font-family: inherit;
+      white-space: nowrap;
     }
 
     .btn:hover {
@@ -132,8 +195,7 @@
       align-items: center;
     }
 
-    select {
-      width: 100%;
+    select, input[type="number"] {
       padding: 6px 8px;
       border-radius: 7px;
       border: 1px solid var(--border-primary);
@@ -142,6 +204,10 @@
       font-size: 12px;
       font-family: inherit;
       outline: none;
+    }
+
+    select.full-width {
+      width: 100%;
     }
 
     .card {
@@ -295,6 +361,112 @@
       width: 100%;
       height: 76px;
       display: block;
+    }
+
+    .progress-track {
+      width: 100%;
+      height: 8px;
+      border-radius: 999px;
+      background: var(--bg-tertiary);
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 0.25s ease;
+    }
+
+    .bars-grid {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 6px;
+      align-items: end;
+      padding-top: 8px;
+    }
+
+    .day-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .day-col.today {
+      background: var(--bg-tertiary);
+      border-radius: 6px;
+      padding: 4px 2px;
+    }
+
+    .day-bar-wrap {
+      width: 100%;
+      max-width: 28px;
+      height: 72px;
+      background: var(--bg-primary);
+      border: 1px solid var(--border-secondary);
+      border-radius: 5px;
+      display: flex;
+      align-items: flex-end;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .day-bar-fill {
+      width: 100%;
+      border-radius: 3px 3px 0 0;
+      transition: height 0.25s ease;
+    }
+
+    .day-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+
+    .day-col.today .day-label {
+      color: var(--text-primary);
+    }
+
+    .day-pct {
+      font-size: 10px;
+      color: var(--text-tertiary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 8px;
+    }
+
+    .form-field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .form-field label {
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    .inline-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .inline-row input[type="number"] {
+      width: 82px;
+    }
+
+    .checkbox-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      padding-top: 4px;
+      cursor: pointer;
     }
 
     .footer-row {
